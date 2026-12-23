@@ -855,4 +855,153 @@ test('constellation: HTTP move identifies the live WSS friend and primes the req
   assert.deepEqual(new SnapshotReader().read(payload.subarray(3)).data, Buffer.of(b.netId, 2, 0, 0, 0, b.netId, 42))
 })
 
+test('admin console serves Material You UI with strict CSP and supports outfit copy/paste restore', async t => {
+  const source = { 'x-forwarded-for': '203.0.113.54' }
+  const auth = { ...source, authorization: 'Basic ' + Buffer.from('a:adminpassword').toString('base64') }
+  const pageRes = await fetch(base + '/admin', { headers: auth })
+  assert.equal(pageRes.status, 200)
+  const csp = pageRes.headers.get('content-security-policy') || ''
+  assert.match(csp, /script-src 'nonce-[^']+'/)
+  assert.match(csp, /connect-src 'self' https:\/\/musicdb\.92li\.uk/)
+  const html = await pageRes.text()
+  assert.ok(html.includes('musicdb.92li.uk'))
+  assert.ok(!/<[^>]*\son[a-z]+\s*=/i.test(html.split('<script')[0]))
+
+  for (const name of ['fitSrc', 'fitDst']) assert.equal((await admin('POST', 'user', { name, password: 'secret12' }, source)).status, 200)
+  const state1 = (await admin('GET', 'state', undefined, source)).json
+  const srcId = state1.users.find(u => u.name === 'fitSrc').id
+  const dstId = state1.users.find(u => u.name === 'fitDst').id
+  assert.equal(state1.users.find(u => u.id === srcId).hasOutfit, false)
+
+  // Copying unsaved player returns valid defaults with saved=false
+  const unsaved = await call('/admin/api/outfit?id=' + srcId, { method: 'GET', headers: auth })
+  assert.equal(unsaved.status, 200)
+  assert.equal(unsaved.json.saved, false)
+  assert.equal(unsaved.json.outfit.body.id, 3691343236)
+
+  // fitSrc saves a custom outfit via client API; admin copies and pastes onto fitDst
+  const srcLogin = await webLogin('fitSrc', 'secret12', source)
+  const dstLogin = await webLogin('fitDst', 'secret12', source)
+  await admin('POST', 'friend', { a: srcId, b: dstId }, source)
+  const ws = new WebSocket(base.replace('http:', 'ws:') + '/account/ws', {
+    headers: { 'x-user-id': srcId, 'x-session-token': srcLogin.session }
+  })
+  t.after(() => ws.terminate())
+  await once(ws, 'open')
+
+  const customOutfit = {
+    body: { id: 9501707, tex: 2, pat: 3, mask: 4, dye: '(red,gold)' },
+    hair: { id: 2576690543 },
+    face: { id: 1600525874 },
+    height: 0.35,
+    scale: 1.1,
+    voice: 3,
+    attitude: 2,
+    refreshversion: 7
+  }
+  assert.equal((await call('/account/set_outfit', { headers: { 'x-session-token': srcLogin.session }, body: { outfit: customOutfit } })).status, 200)
+
+  const copied = await call('/admin/api/outfit?id=' + srcId, { method: 'GET', headers: auth })
+  assert.equal(copied.status, 200)
+  assert.equal(copied.json.saved, true)
+  assert.deepEqual(copied.json.outfit.body, customOutfit.body)
+  assert.equal(copied.json.outfit.hair.id, 2576690543)
+
+  // Reject malformed / incomplete / prototype-pollution payloads
+  for (const bad of [{}, { body: { id: 9501707 } }, { outfit: 'bad' }, { outfit: { __proto__: { polluted: true } } }]) {
+    assert.equal((await admin('POST', 'outfit', { id: dstId, ...bad }, source)).status, 400)
+  }
+  assert.equal(({}).polluted, undefined)
+
+  // Restore copied outfit onto fitDst wrapped in export envelope; verify WS friends_updated and /account/get_outfit
+  const refreshed = once(ws, 'message')
+  const restored = await admin('POST', 'outfit', {
+    id: dstId,
+    outfit: { format: 'sky-outfit-v1', sourceName: 'fitSrc', outfit: copied.json.outfit }
+  }, source)
+  assert.equal(restored.status, 200)
+  assert.equal(restored.json.saved, true)
+  assert.deepEqual(JSON.parse((await refreshed)[0]), { type: 'friends_updated' })
+
+  const dstGot = (await call('/account/get_outfit', { headers: { 'x-session-token': dstLogin.session } })).json
+  assert.equal(dstGot.result, 'ok')
+  assert.deepEqual(dstGot.set_outfit, copied.json.outfit)
+
+  // Reset outfit back to unsaved default
+  const reset = await admin('DELETE', 'outfit', { id: dstId }, source)
+  assert.equal(reset.status, 200)
+  assert.equal(reset.json.saved, false)
+  assert.deepEqual((await call('/account/get_outfit', { headers: { 'x-session-token': dstLogin.session } })).json, { result: 'should_sync' })
+})
+
+test('admin page: server rack logo, no inline style attributes, console assets are served intact', async () => {
+  const res = await fetch(base + '/admin', { headers: { authorization: 'Basic ' + Buffer.from('a:adminpassword').toString('base64'), 'x-forwarded-for': '203.0.113.60' } })
+  assert.equal(res.status, 200)
+  assert.match(res.headers.get('content-security-policy'), /frame-ancestors 'none'/)
+  const html = await res.text()
+  assert.ok(html.includes('aria-label="服务器机架"'))
+  assert.ok(!html.includes('<div class="rail-brand"') && !/class="brand-mark"[^>]*>\s*梨/.test(html))
+  assert.ok(!/<[a-z][^>]*\sstyle\s*=/i.test(html), 'CSP forbids inline style attributes')
+  for (const id of ['bodyDialog', 'heightRange', 'scaleRange', 'bodySaveBtn', 'outfitDialog', 'usersList']) assert.ok(html.includes(`id="${id}"`), id)
+  assert.ok(html.includes('/[\\x00-\\x1f\\x7f]/') && html.includes('/\\r?\\n/'), 'script escapes survived')
+})
+
+test('admin height/body shape: validated, initializes default outfit when unsynced, refused while the player is online', async t => {
+  const source = { 'x-forwarded-for': '203.0.113.77' }, name = 'bodyPlayer'
+  assert.equal((await admin('POST', 'user', { name, password: 'secret12' }, source)).status, 200)
+  const id = (await admin('GET', 'state', undefined, source)).json.users.find(u => u.name === name).id
+  t.after(() => admin('DELETE', 'user', { id }, source))
+  const userState = async () => (await admin('GET', 'state', undefined, source)).json.users.find(u => u.id === id)
+
+  assert.equal((await userState()).hasOutfit, false)
+  const initial = await admin('POST', 'body', { id, height: 0.75, scale: -0.5 }, source)
+  assert.equal(initial.status, 200)
+  assert.equal(initial.json.saved, true)
+  assert.equal(initial.json.outfit.body.id, 3691343236)
+  assert.equal(initial.json.outfit.height, 0.75)
+  assert.equal(initial.json.outfit.scale, -0.5)
+  assert.deepEqual(await userState(), { ...(await userState()), hasOutfit: true, height: 0.75, scale: -0.5 })
+  const login = await webLogin(name, 'secret12', source), headers = { 'x-session-token': login.session }
+  assert.deepEqual((await call('/account/get_outfit', { headers })).json, { result: 'ok', set_outfit: initial.json.outfit })
+  assert.equal((await call('/account/set_outfit', { headers, body: { outfit: { height: 0.1, scale: 1, refreshversion: 2 } } })).status, 200)
+  const before = (await admin('GET', 'outfit?id=' + id, undefined, source)).json.outfit
+
+  const ws = new WebSocket(base.replace('http:', 'ws:') + '/account/ws', { headers: { 'x-user-id': id, 'x-session-token': login.session } })
+  t.after(() => ws.terminate())
+  await once(ws, 'open')
+  assert.equal((await userState()).online, true)
+  for (const [method, path, body] of [['POST', 'body', { id, height: 1, scale: 1 }], ['POST', 'outfit', { id, outfit: before }], ['DELETE', 'outfit', { id }]]) {
+    const r = await admin(method, path, body, source)
+    assert.equal(r.status, 409, `${method} ${path} while online`)
+    assert.match(r.json.error, /在线/)
+  }
+  assert.deepEqual((await admin('GET', 'outfit?id=' + id, undefined, source)).json.outfit, before) // nothing changed
+  assert.equal((await admin('GET', 'outfit?id=' + id, undefined, source)).json.online, true)
+
+  ws.close()
+  for (let i = 0; i < 50 && (await userState()).online; i++) await new Promise(r => setTimeout(r, 40))
+  assert.equal((await userState()).online, false)
+
+  for (const bad of [{ height: '1', scale: 1 }, { height: 3.1, scale: 1 }, { height: -3.1, scale: 1 }, { height: 1, scale: -5.1 }, { height: 1, scale: 3.1 }, { height: null, scale: 1 }, { height: 1 }, { height: 1, scale: [1] }, { height: true, scale: 1 }]) {
+    assert.equal((await admin('POST', 'body', { id, ...bad }, source)).status, 400, JSON.stringify(bad))
+  }
+  assert.equal((await admin('POST', 'outfit', { id, outfit: { ...before, height: 5 } }, source)).status, 400)
+  assert.equal((await admin('POST', 'outfit', { id, outfit: { ...before, scale: 'big' } }, source)).status, 400)
+
+  for (const edge of [{ height: -3, scale: -5 }, { height: 3, scale: 3 }]) {
+    const r = await admin('POST', 'body', { id, ...edge }, source)
+    assert.equal(r.status, 200, JSON.stringify(edge))
+    assert.equal(r.json.outfit.height, edge.height)
+    assert.equal(r.json.outfit.scale, edge.scale)
+  }
+
+  const ok = await admin('POST', 'body', { id, height: -1.25, scale: 0.95 }, source)
+  assert.equal(ok.status, 200)
+  assert.deepEqual(ok.json.outfit, { ...before, height: -1.25, scale: 0.95 }) // every other field is untouched
+  assert.deepEqual((await call('/account/get_outfit', { headers })).json.set_outfit, ok.json.outfit)
+  const row = await userState()
+  assert.equal(row.height, -1.25); assert.equal(row.scale, 0.95)
+  assert.equal((await admin('POST', 'body', { id: 'constructor', height: 1, scale: 1 }, source)).status, 400)
+})
+
 test.after(() => server.close())
