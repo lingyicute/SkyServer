@@ -134,6 +134,15 @@
 
 - 虚表 `+0x38`（`0xd2c608`）仅对上述 9 个 ordinal 返回有效槽位指针，`0`（Local）、`1/2`、`5`、`8` 均返回 `0`；虚表 `+0x30`（`0xd168dc`）仅判断槽位是否存在。
 
+### 登录后资源同步与 HTTP 串行管线【已证实】
+
+- **登录状态机（`NewToSky`）与 `resource_list` 分流**：
+  - 主状态机跳转表位于 `0x5c5c38`（相对基址 `0xe355bc`，共 36 项，状态值存 `[x20 + 0x14b4]`）。`/account/auth/login` 与 `/account/auth/create` 响应解析后调用 `0xe34180`（`"Received a list of %d account resources"`），经 `0xf495d8` 将资源名映射为枚举字节，再调资源虚表 `+0xc0` 分为两组写入 `+0x14d7`（计数 `+0x1510`）与 `+0x1514`（计数 `+0x154c`），总数存 `+0x1550`，资源对象指针数组位于 `[x20 + 0x12b0]`。
+  - 状态 `0x1a`（`26`，入口 `0xe369e8`）在 `0xe36a08..0xe36a80` 按 `[x20 + 0xa20]` 逐一检查**单个**资源：若 `!isValid`（`0xf14178`）且 `[res + 0xc] == 0` 则跳 `0xe38738` 记录 `"Syncing login resource %s"` 并调 `0xf14c8c` 发起请求后**当帧结束**；后续帧轮询 `0xf14178` 或 `[res + 0xc] == 8`，完成后仅将 `[x20 + 0xa20]` 加 1 即跳 `0xe387ec -> 0xe38954` 退出本帧，下一资源须待下一帧才发起；全部完成后于 `0xe38820` 记录 `"Initial account sync complete"` 并切入状态 `0x1b`。
+- **`AccountServerClient` 单槽驱动与 `HttpClient` 单工作线程**：
+  - `AccountServerClient` 拥有 16 槽环形队列（`+0x2e0` head、`+0x2e4` tail，满 15 项时 `0xf28fb8` 返回 `0` 丢弃），但活动 HTTP 句柄仅单个 `[x21 + 0x368]`；`AccountServerClient::Update`（`0xf29d48`）每帧仅推进 `tail` 处单个请求的一次状态跳变（`state 2 -> 3` 调 `0xf2b164` 入队 `HttpClient` 后立即返回；`state 3 -> 8` 调 `0xf2a7e4` 解析并推进 `tail` 后再次返回，不会同帧派发 `tail+1`）。
+  - `HttpClient`（`0x2a2c888`）拥有 8 槽环形缓冲（`+0x1e8`/`+0x1ec`，步长 `0x70aa8`），但仅启动单个 `"HttpsClient Worker"` 线程（`0x2a2c908` → `0x2a2a398`）；`HttpClient::Update`（`0x2a2c228`）每帧对 `tail` 解析 DNS 后唤醒工作线程，工作线程每完成 1 次请求即关闭 SSL 与 Socket（`0x2a2b494..0x2a2b4a8`），无连接复用。
+
 ### Java ↔ 原生状态同步与 `Local` 按钮特例
 
 - `0xd2d588` 经 JNI 对上述 9 个 ordinal 逐一调用 `SystemAccounts_android.InitializeCredentials(int)`；已注册账号经 `GetClientInfo()` → `UpdateClientInfo()` → JNI `OnSystemAccount`（`0xd2c878`）将 `state.ordinal()` 写入槽位 `[+4]`。
