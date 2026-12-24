@@ -604,6 +604,9 @@ async function handle (req, res) {
 
 const tls = env.SKY_TLS_CERT && env.SKY_TLS_KEY && { cert: readFileSync(env.SKY_TLS_CERT), key: readFileSync(env.SKY_TLS_KEY) }
 const server = tls ? createHttps(tls, handle) : createServer(handle)
+// A tunnel or proxy reuses idle upstream connections for much longer than Node's 5 s default, and a request sent on a connection
+// Node just closed fails with a reset. Stay open longer than any common proxy idle timeout.
+server.keepAliveTimeout = 75_000
 const wss = new WebSocketServer({ noServer: true, maxPayload: 4096 })
 function endSession (id) {
   for (const [key, uid] of radioKeys) if (uid === id) radioKeys.delete(key)
