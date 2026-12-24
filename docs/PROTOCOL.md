@@ -250,7 +250,7 @@ emote_sequences, video_defs, radiance_spawn_defs, messages
 
 ### 房间 WebSocket 传输约定（`/room/ws`）
 
-- **单房间容量与顶替**：房间最多 **8 名**玩家（`netId` 分配 `1..8`）；同一账号携带有效令牌重连时踢出旧连接并沿用原 `netId`。
+- **单房间容量与顶替**：房间最多 **8 名**玩家（`netId` 在 `1..255` 内轮转分配，`0` 表示无）；同一账号携带有效令牌重连时踢出旧连接并沿用原 `netId`。
 - **分批打包（Record Layer）**：
   - 每条 WebSocket 二进制消息包含 1 条或多条完整记录：`[len u16 LE][len 字节帧数据]`，不跨 WebSocket 消息拆包。
   - 单条消息总长 ≤ **256 KiB**，记录数 ≤ **4096**；单条记录长度限制：上行 `6 ≤ len ≤ 0x2120`，下行 `3 ≤ len ≤ 0x2103`（且下行 `payload_len == len - 3`，`id == 0` 非法）。
