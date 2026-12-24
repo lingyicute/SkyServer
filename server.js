@@ -113,6 +113,8 @@ function save () {
   const tmp = `${DATA}.${randomUUID()}.tmp`
   try {
     const next = JSON.stringify(db)
+    // The fsync below stalls the room relay too; clients often resend unchanged data.
+    if (next === committed) return
     mkdirSync(dirname(DATA), { recursive: true, mode: 0o700 })
     writeFileSync(tmp, next, { flag: 'wx', mode: 0o600, flush: true })
     renameSync(tmp, DATA)
