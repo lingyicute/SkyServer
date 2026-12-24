@@ -1005,3 +1005,19 @@ test('admin height/body shape: validated, initializes default outfit when unsync
 })
 
 test.after(() => server.close())
+
+test('one address cannot hold every room slot with idle sockets', async () => {
+  const url = base.replace('http', 'ws') + '/room/ws', sockets = []
+  const open = ip => new Promise(resolve => {
+    const ws = new WebSocket(url, { headers: { 'x-forwarded-for': ip } })
+    sockets.push(ws)
+    ws.once('open', () => resolve(true)).on('error', () => resolve(false))
+  })
+  try {
+    for (let i = 0; i < 8; i++) assert.equal(await open('203.0.113.1'), true)
+    assert.equal(await open('203.0.113.1'), false)
+    assert.equal(await open('203.0.113.2'), true)
+  } finally {
+    for (const ws of sockets) ws.terminate()
+  }
+})

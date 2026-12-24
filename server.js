@@ -626,7 +626,7 @@ function notify (id, event) {
 server.on('upgrade', (req, sock, head) => {
   sock.on('error', () => {})
   const ip = clientIp(req)
-  if (req.url === '/room/ws') return game.upgrade(req, sock, head)
+  if (req.url === '/room/ws') return game.upgrade(req, sock, head, ip)
   if (parseUrl(req.url)?.pathname !== '/account/ws' || wss.clients.size >= 64 || [...wss.clients].filter(w => w.ip === ip).length >= 8) return sock.destroy()
   // Native handshake (0xf90128): bind the socket to the authenticated account only.
   const uid = sessions.get(req.headers['x-session-token'])
