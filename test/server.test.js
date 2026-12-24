@@ -1021,3 +1021,14 @@ test('one address cannot hold every room slot with idle sockets', async () => {
     for (const ws of sockets) ws.terminate()
   }
 })
+
+test('parallel password guesses cannot outrun the lockout; concurrent creates keep names unique', async () => {
+  const name = 'burstUser', password = 'secret12'
+  const create = () => admin('POST', 'user', { name, password }, { 'x-forwarded-for': '203.0.113.8' })
+  const created = await Promise.all([create(), create()])
+  assert.deepEqual(created.map(r => r.status).sort(), [200, 400])
+  const extra = { 'x-forwarded-for': '203.0.113.9' }
+  const guesses = Array.from({ length: 12 }, (_, i) => webLogin(name, i === 11 ? password : 'wrong-password', extra))
+  assert.deepEqual(await Promise.all(guesses), Array(12).fill(null))
+  assert.equal(await webLogin(name, password, extra), null)
+})
