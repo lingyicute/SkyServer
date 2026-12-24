@@ -214,14 +214,14 @@ export class GameMessageService {
       return
     }
     source.levelHash = message.levelHash
+    if (!authority) {
+      this.levels.setAuthority(source.levelId, source, { reason: 'level_data_first' })
+    }
     const bytes = Buffer.from(result.data)
     bytes[0] = source.id
     bytes.writeUInt16LE(this.levels.getAuthorityVersion(source.levelId), 5)
     this.saveLevelData(source.levelId, bytes)
-    if (!authority) {
-      this.levels.setAuthority(source.levelId, source, { reason: 'level_data_first' })
-      this.pushElect(source.levelId)
-    }
+    if (!authority) this.pushElect(source.levelId)
     this.broadcastLevelData(source)
   }
 
@@ -241,14 +241,14 @@ export class GameMessageService {
       const authority = this.levels.getAuthority(source.levelId)
       if (authority && authority !== source) return
       source.levelHash = message.levelHash
+      if (!authority) {
+        this.levels.setAuthority(source.levelId, source, { reason: 'client_elect' })
+      }
       const bytes = Buffer.from(result.data)
       bytes[0] = source.id
       bytes.writeUInt16LE(this.levels.getAuthorityVersion(source.levelId), 5)
       this.saveLevelData(source.levelId, bytes)
-      if (!authority) {
-        this.levels.setAuthority(source.levelId, source, { reason: 'client_elect' })
-        this.pushElect(source.levelId)
-      }
+      if (!authority) this.pushElect(source.levelId)
     } catch {}
   }
 
