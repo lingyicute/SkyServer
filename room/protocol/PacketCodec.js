@@ -58,6 +58,6 @@ export class PacketCodec {
     // Server-to-client frame: [id u8][payload length u16 LE][payload]
     writer.buffer.writeUInt8(packet.id & 0xff, 0)
     writer.buffer.writeUInt16LE(payloadLength, 1)
-    return Buffer.from(writer.buffer.subarray(0, writer.offset))
+    return writer.buffer.subarray(0, writer.offset)
   }
 }
