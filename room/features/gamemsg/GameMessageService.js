@@ -19,6 +19,14 @@ const RELAY_TYPES = new Set([
   GameMsgType.MusicSync
 ])
 
+function packPlayerState (source) {
+  const payload = Buffer.allocUnsafe(5 + source.state.length)
+  payload[0] = source.id
+  payload.writeUInt32LE(source.state.length, 1)
+  source.state.copy(payload, 5)
+  return payload
+}
+
 // GameMsg relay and snapshot handling.
 // Incoming type 3 / 11 frames are decoded with a per-sender reader, cached as opaque bytes
 // and re-sent to every other player as a fresh keyframe (base 0, new sequence), so no
@@ -132,8 +140,9 @@ export class GameMessageService {
     source.receivedStates++
     const first = source.state === null
     source.state = result.data
+    const payload = packPlayerState(source)
     for (const target of this.players.listInLevel(source.levelId)) {
-      if (target !== source) this.sendState(target, source, first)
+      if (target !== source) this.sendState(target, source, first, payload)
     }
     // Both clients may have keys before either has state. Re-read membership
     // on the first valid local snapshot even if the key-time sync was empty.
@@ -158,15 +167,12 @@ export class GameMessageService {
     }
   }
 
-  sendState (target, source, startRecovery = false) {
+  sendState (target, source, startRecovery = false, preparedPayload = null) {
     // Never queue serialized states: both membership and state can change
     // before the first key. One missing avatar aborts the native record loop
     // (0x1ae6c84 / 0x1ae71d4), so isolate each peer in its own keyframe.
     if (target.gameKey === null || !source.state) return
-    const payload = Buffer.allocUnsafe(5 + source.state.length)
-    payload[0] = source.id
-    payload.writeUInt32LE(source.state.length, 1)
-    source.state.copy(payload, 5)
+    const payload = preparedPayload ?? packPlayerState(source)
     const frame = target.playerWriter.write(payload)
     if (startRecovery) {
       const now = this.now()
