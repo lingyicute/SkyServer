@@ -328,7 +328,7 @@ emote_sequences, video_defs, radiance_spawn_defs, messages
 
 - 滑动窗口固定 **16 格**，初始化时写入空基帧 `seq = 1, len = 0`。
 - `base == 0`：关键帧，`payload` 即原始解码字节。
-- `base != 0`：增量帧，`payload` 先按 `0x00 N`（`N ≥ 1`）做零游程解压，再与窗口中 `seq == base` 的帧逐字节异或（超出部分直接追加）。
+- `base != 0`：增量帧，`payload` 先按 `0x00 N`（`N ≥ 1`）做零游程解压，再与窗口中 `seq == base` 的帧逐字节异或（超出基帧长度的部分取差分中相同偏移处的字节，解码长度等于差分长度）。
 - `checksum`：线上 `payload`（未解压前）的 32 位 FNV-1a 哈希低 8 位（空 `payload` 为 `0xc5`）。
 - 服务端对上行完整解码（上限 `0x2100` 字节），下行统一发送 `base = 0` 的独立关键帧并自增接收者各自的发送序号。
 
