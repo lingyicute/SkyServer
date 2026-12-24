@@ -50,6 +50,8 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Run server, cloudflared
+        id: serve
+        timeout-minutes: 340 # ends before the job limit, leaving time to upload the save
         run: |
           set -euo pipefail
           mkdir -p logs data
@@ -109,3 +111,22 @@ jobs:
             tail -n 100 "$f" || true
           done
           exit 1
+
+      # The save holds password hashes and the signing secret, and artifacts are not private: encrypt it.
+      - name: Encrypt save
+        if: always() && steps.serve.outcome != 'skipped'
+        run: |
+          set -euo pipefail
+          [ -f data/data.json ] || exit 0
+          openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -salt -pass env:SKY_ADMIN_PASSWORD \
+            -in data/data.json -out "$RUNNER_TEMP/data.json.enc"
+
+      - name: Upload save
+        if: always() && steps.serve.outcome != 'skipped'
+        uses: actions/upload-artifact@v4
+        with:
+          name: sky-save
+          path: ${{ runner.temp }}/data.json.enc
+          retention-days: 90
+          overwrite: true
+          if-no-files-found: ignore
