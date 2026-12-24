@@ -296,7 +296,7 @@ emote_sequences, video_defs, radiance_spawn_defs, messages
   - `joinToken`（`u32`）+ `joinState`（`u8`）+ `joinFlags`（`u32`）+ `playerTag`（16B，NUL 结尾 C 字符串，最多 15 字节有效字符，余位补 `\0`）
   - `serverVersion`（`u16`）+ `clientVersion`（`u16`）+ `rpcHash`（`u32`）+ `netVersion`（`6 × u16`）
   - `levelStatus`（`u8`）+ `levelId`（`u32`）+ `levelSummary`（64B）+ `levelMeta`（`u32`）+ `levelHash`（`u32`）+ `levelDataLength`（`u32`，≤ `0x2000`）+ `levelData`
-  - `moving`（`bool`）+ `hasTransferAddress`（`bool`）+ `mergeState`（`compressed <= 0xff`）+ `transferAddress`（变长 typed `NetAddress`）+ `moveResult`（`u32`）
+  - `moving`（`bool`）+ `hasTransferAddress`（`bool`）+ `mergeState`（`compressed <= 0xff`）+ `transferAddress`（变长 typed `NetAddress`）+ `transferLevelId`（`u32`，传送目标关卡 ID，服务端不使用）
 - **`EnterGame` / 花名册（id 17）**：
   - `[count u8]`（≤ 8）后接 `count` 条固定 **37 字节**记录：`[netId u8][uuid 16B][playerTag 16B][levelId u32]`。
   - `playerTag` 取自该玩家 `JoinGame` 的 `playerTag` 字段（确保第 16 字节为 `\0`）。
